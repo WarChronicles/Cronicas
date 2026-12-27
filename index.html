@@ -20786,6 +20786,197 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
   }
 })();
 
+
+/* Modo teste do Caio (?teste=1 ou botão "Modo teste"): tudo em nível máximo e
+   todas as fases/atos/dificuldades liberados, para testar o jogo inteiro.
+   Segurança do progresso: no modo teste, NENHUMA escrita chega ao save
+   principal (warChronicles_v1) — o salvamento vai para a chave separada
+   warChronicles_teste_v1 e escritas/removidas no save principal são
+   bloqueadas. Sair do modo teste (botão ou tirar o ?teste=1) recarrega o
+   jogo com o progresso normal intacto. */
+;(function () {
+  try {
+    if (window.__wcTeste) return;
+    var TEST_KEY = "warChronicles_teste_v1";
+    var params = new URLSearchParams(location.search);
+    var ativo = params.get("teste") === "1";
+
+    function urlTeste(on) {
+      var u = new URL(location.href);
+      if (on) u.searchParams.set("teste", "1");
+      else u.searchParams.delete("teste");
+      return u.toString();
+    }
+
+    /* selo de versão incluindo o modo teste */
+    try {
+      var divs = document.querySelectorAll("div");
+      for (var i = 0; i < divs.length; i++) {
+        if (divs[i].textContent.indexOf("filtros v2") === 0 &&
+            divs[i].textContent.indexOf("teste v1") < 0) {
+          divs[i].textContent += " · teste v1";
+          break;
+        }
+      }
+    } catch (e) {}
+
+    /* botão discreto para entrar/sair */
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = ativo ? "Sair do modo teste" : "Modo teste";
+    btn.title = ativo
+      ? "Voltar ao progresso normal (intacto)"
+      : "Testar com tudo no máximo e todas as fases liberadas, sem mexer no progresso normal";
+    btn.style.cssText = "position:fixed;right:6px;bottom:4px;z-index:99998;" +
+      "font:11px system-ui,Arial,sans-serif;padding:4px 10px;border-radius:8px;cursor:pointer;" +
+      (ativo
+        ? "background:#e0b84a;color:#1a1405;border:1px solid #7a5d12;font-weight:700;opacity:1"
+        : "background:#1c2440;color:#8fa0c4;border:1px solid #53617f;opacity:.55");
+    btn.addEventListener("click", function () { location.href = urlTeste(!ativo); });
+    document.body.appendChild(btn);
+
+    if (!ativo) {
+      window.__wcTeste = { ativo: false, TEST_KEY: TEST_KEY };
+      return;
+    }
+
+    /* selo claro de modo teste */
+    var badge = document.createElement("div");
+    badge.textContent = "🧪 MODO TESTE — progresso normal protegido";
+    badge.style.cssText = "position:fixed;left:50%;top:6px;transform:translateX(-50%);" +
+      "z-index:99998;font:bold 12px system-ui,Arial,sans-serif;color:#1a1405;" +
+      "background:#e0b84a;border:1px solid #7a5d12;border-radius:8px;padding:4px 12px;" +
+      "pointer-events:none;white-space:nowrap";
+    document.body.appendChild(badge);
+
+    /* trava de segurança: save principal intocável durante o teste */
+    var setOrig = Storage.prototype.setItem;
+    var remOrig = Storage.prototype.removeItem;
+    var clearOrig = Storage.prototype.clear;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === SAVE_KEY) return;
+      return setOrig.apply(this, arguments);
+    };
+    Storage.prototype.removeItem = function (key) {
+      if (this === localStorage && key === SAVE_KEY) return;
+      return remOrig.apply(this, arguments);
+    };
+    Storage.prototype.clear = function () {
+      if (this === localStorage) return; /* clear apagaria o save principal */
+      return clearOrig.apply(this, arguments);
+    };
+
+    /* salvamento do teste vai só para a chave separada */
+    saveState = function () {
+      try { setOrig.call(localStorage, TEST_KEY, JSON.stringify(state)); } catch (e) {}
+    };
+    window.saveState = saveState;
+
+    function aplicaMaximo() {
+      state.started = true;
+      state.gold = Math.max(Number(state.gold) || 0, 99999999);
+      state.marks = Math.max(Number(state.marks) || 0, 99999);
+      state.ownedHeroes = HEROES.map(function (h) { return h.id; });
+      state.unlockedClasses = CLASS_DEFS.map(function (c) { return c.id; });
+      var team = (Array.isArray(state.team) ? state.team : [])
+        .filter(function (id, i, arr) { return state.ownedHeroes.indexOf(id) >= 0 && arr.indexOf(id) === i; })
+        .slice(0, 3);
+      [6, 5, 1, 2, 3].forEach(function (id) {
+        if (team.length < 3 && team.indexOf(id) < 0) team.push(id);
+      });
+      state.team = team;
+      state.heroData = state.heroData || {};
+      HEROES.forEach(function (h) {
+        state.heroData[h.id] = { level: MAX_LEVEL, xp: 0, spent: [50, 50, 50], resetsUsed: 0 };
+      });
+      state.difficultyUnlocked = DIFFICULTIES.map(function (d) { return d.id; });
+      state.maxActByDiff = state.maxActByDiff || {};
+      state.maxStageByKey = state.maxStageByKey || {};
+      state.cleared = state.cleared || {};
+      state.bossClears = state.bossClears || {};
+      state.relicsByAct = state.relicsByAct || {};
+      DIFFICULTIES.forEach(function (d) {
+        state.maxActByDiff[d.id] = 10;
+        for (var act = 1; act <= 10; act++) {
+          state.maxStageByKey[d.id + "-" + act] = 20;
+          state.bossClears[d.id + "-" + act] = true;
+          state.relicsByAct[d.id + "-" + act] =
+            Math.max(Number(state.relicsByAct[d.id + "-" + act]) || 0, 99);
+          for (var stage = 1; stage <= 20; stage++) {
+            state.cleared[d.id + "-" + act + "-" + stage] = true;
+          }
+        }
+      });
+      state.skillLevels = state.skillLevels || {};
+      ["power", "guard", "meteor"].forEach(function (k) {
+        state.skillLevels[k] = Math.max(Number(state.skillLevels[k]) || 1, 25);
+      });
+      /* pets todos, no nível máximo */
+      try {
+        var p = (typeof ensurePets === "function") ? ensurePets() : (state.pets = state.pets || {});
+        p.owned = [1, 2, 3, 4, 5];
+        p.celestial = true;
+        p.levels = p.levels || {};
+        p.xp = p.xp || {};
+        [1, 2, 3, 4, 5, 6].forEach(function (id) {
+          p.levels[id] = (typeof PET_MAX_LEVEL !== "undefined") ? PET_MAX_LEVEL : 10;
+          p.xp[id] = 0;
+        });
+        p.stats = p.stats || {};
+        p.stats.wins = Math.max(Number(p.stats.wins) || 0, 9999);
+        p.stats.chests = Math.max(Number(p.stats.chests) || 0, 9999);
+        if (!p.active) p.active = 5;
+      } catch (e) {}
+      /* equipamentos existentes no nível máximo */
+      if (Array.isArray(state.inventory)) {
+        state.inventory.forEach(function (item) { if (item) item.level = 10; });
+      }
+      /* baús de sobra para testar abertura/equipamentos */
+      if (!Array.isArray(state.chestInventory)) state.chestInventory = [];
+      ["epic", "boss", "gold"].forEach(function (tipo) {
+        var tem = state.chestInventory.filter(function (c) { return c && c.type === tipo; }).length;
+        for (var n = tem; n < 20 && state.chestInventory.length < 240; n++) {
+          state.chestInventory.push({
+            id: "teste-" + tipo + "-" + n + "-" + Date.now(),
+            type: tipo, natural: false, sourceAct: 10, sourceStage: 20, difficulty: "Lenda"
+          });
+        }
+      });
+    }
+
+    /* continua de onde o teste parou, se já houver save de teste */
+    try {
+      var raw = localStorage.getItem(TEST_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          Object.keys(state).forEach(function (k) { delete state[k]; });
+          Object.assign(state, parsed);
+        }
+      }
+    } catch (e) {}
+
+    aplicaMaximo();
+    saveState();
+
+    /* reinicia a batalha já com a equipe no máximo, na fase guardada */
+    try {
+      var ss = document.getElementById("startScreen");
+      if (ss) ss.classList.add("hidden");
+    } catch (e) {}
+    try { campaignRun = null; } catch (e) {}
+    try { arenaRun = null; } catch (e) {}
+    try { if (typeof restoreLastPlace === "function") restoreLastPlace(); } catch (e) {}
+    try { renderAll(); } catch (e) {}
+    try { startCampaign(); } catch (e) {}
+
+    window.__wcTeste = { ativo: true, TEST_KEY: TEST_KEY, aplicaMaximo: aplicaMaximo };
+    console.log("modo teste: ligado (save principal protegido, teste em " + TEST_KEY + ")");
+  } catch (e) {
+    console.log("modo teste erro: " + e.message);
+  }
+})();
+
 </script>
 </body>
 </html>
