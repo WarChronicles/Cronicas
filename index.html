@@ -9501,7 +9501,7 @@ finishCampaignVictory = function (run, ...rest) {
 };
 const WEAPON_ICON_LEVELS = [1, 5, 10, 20, 25, 35, 40, 50, 65, 75, 85, 90, 100, 110, 115, 130, 149];
 const WEAPON_ICON_SHEETS = {
-  assassino: { match: "assassin", file: "itens/armas_assassinos.jpg", cols: 2, rows: 17, ok: false, ratio: 1 }
+  assassino: { match: "assassin", file: "armas_assassinos.png", cols: 2, rows: 17, ok: false, ratio: 1 }
 };
 const WEAPON_ICON_BOX = 44;
 
@@ -11528,7 +11528,7 @@ createEquipment = function (chestType) {
   return createEquipmentSemAcessorio(chestType);
 };
 /* ===== Folha dos pets na aba Pets ===== */
-const PETSHEET_SRC = "pets/pets_folha.png";
+const PETSHEET_SRC = "Pets/pets_folha.png";
 const PETSHEET_W = 691;
 const PETSHEET_H = 460;
 const PETSHEET_SCALE = 0.55;
@@ -12483,7 +12483,7 @@ function runaAtualizarAviso() {
 
 setInterval(runaAtualizarAviso, RUNA_AVISO_MS);
 runaAtualizarAviso();
-const PET18_ARQUIVO = "pets/pets_sem_fundo.png";
+const PET18_ARQUIVO = "Pets/pets_sem_fundo.png";
 
 /* Recorte de cada pet na folha 493 x 290: [x, y, largura, altura] */
 const PET18_RECORTE = {
@@ -12600,7 +12600,7 @@ Object.keys(WI_CLASSES).forEach(id => {
   c.partes = [null, null, null];
   [1, 2, 3].forEach(n => {
     const im = new Image();
-    const arquivo = "itens/armas_" + id + "_" + n + ".jpg";
+    const arquivo = "armas_" + id + "_" + n + ".png";
     im.onload = () => {
       c.partes[n - 1] = { file: arquivo, ratio: (im.width / 2) / (im.height / WI_LINHAS[n - 1]) };
       wiAtualiza();
@@ -12905,7 +12905,7 @@ const EQI_POS = {
 const EQI_FOLHAS = {};
 WEAPON_ICON_LEVELS.forEach(n => {
   const im = new Image();
-  const arquivo = "itens/equip_" + n + ".jpg";
+  const arquivo = "equip_" + n + ".png";
   im.onload = () => {
     const cw = im.width / 4;
     const ch = im.height / 2;
@@ -12990,7 +12990,7 @@ const MON24_ANEIS = true;
 const MON24_IMGS = {};
 for (let n = 1; n <= 10; n++) {
   const im = new Image();
-  im.src = "monstros/monstros_ato" + n + ".jpg";
+  im.src = "monstros/monstros_ato" + n + ".png";
   MON24_IMGS[n] = im;
 }
 function mon24Fonte(ato, tipo, nome) {
@@ -15773,7 +15773,7 @@ const DESAFIO48_TENTATIVAS = 3;
 const DESAFIO48_DIAS = 7;
 const DESAFIO48_INICIO = "2025-01-06";
 const DESAFIO48_CHEFES = [
-  { id: "cerberos", nome: "Cérberos", icone: "🐺", img: "monstros/cerberos.jpg",
+  { id: "cerberos", nome: "Cérberos", icone: "🐺", img: "monstros/cerberos.png",
     texto: "O guardião dos portões do submundo. Ele nunca cai, mas fica mais forte a cada segundo." }
 ];
 
@@ -15935,9 +15935,9 @@ const DESAFIO49_RUGIDO_A_CADA = 20;
 const DESAFIO49_RUGIDO_FURIA = 1.08;
 const DESAFIO49_ESCALA = 1.55;
 const DESAFIO49_X_CHEFE = 665;
-const DESAFIO49_FUNDO = "desafio_cerberos.jpg";
-const DESAFIO49_FOLHA = "monstros/cerberos_acoes.jpg";
-const DESAFIO49_IMG = "monstros/cerberos.jpg";
+const DESAFIO49_FUNDO = "desafio_cerberos.png";
+const DESAFIO49_FOLHA = "monstros/cerberos_acoes.png";
+const DESAFIO49_IMG = "monstros/cerberos.png";
 /* cada quadro: [x, y, largura, altura, pés acima da borda de baixo, centro do corpo] (medidas para folha 1080 de largura) */
 const DESAFIO49_QUADROS = [
   [8, 33, 262, 150, 3, 130],
@@ -18182,7 +18182,7 @@ if(on)nome=(x.textContent||"").trim().replace(/\s+/g," ").replace(/^Ato \d+\s*/,
 h+='<button class="wct'+(on?' on':'')+(lk(x)?' lk':'')+'" onclick="wcPick2(\'a\','+i+')">Ato '+n+'</button>';
 });
 h+='</div><div class="wctitle">Ato '+selectedAct+(nome?' · '+nome:'')+'</div>';
-h+='<div class="wcmw"><div class="wcmb"><img data-k="0" data-a="'+selectedAct+'" src="coluna'+selectedAct+'.jpg" onerror="wcImgErr(this)">';
+h+='<div class="wcmw"><div class="wcmb"><img data-k="0" data-a="'+selectedAct+'" src="coluna'+selectedAct+'.png" onerror="wcImgErr(this)">';
 for(var i=0;i<S.length&&i<P.length;i++){
 var x=S[i],n=num(x),boss=/BOSS/.test(x.textContent||""),l=lk(x),on=(n===selectedStage);
 var lf=((P[i][0]-X0)/CW*100).toFixed(2),tp=((P[i][1]-Y0)/CH*100).toFixed(2);
