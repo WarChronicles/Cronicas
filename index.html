@@ -20787,6 +20787,445 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
 })();
 
 
+/* Chefes dos Atos 2 a 10 quadro a quadro: folhas chefe_atoN_acoes.png na raiz
+   (3 linhas x 4 colunas: parado, andando, ataque próprio de cada chefe —
+   desenhos aprovados pelo Caio, sem modificar a arte). Mesmo padrão do chefe
+   do Ato 1: enquanto a folha não estiver no repositório (404/erro), o desenho
+   atual continua, sem tentar de novo. Depois do upload do Caio, cada chefe
+   passa a animar quadro a quadro sem nova publicação. O recorte é por
+   conteúdo (componentes da folha agrupados por quadro), uma vez só e
+   cacheado, para efeitos que cruzam a grade não cortarem o chefe. */
+;(function () {
+  try {
+    if (window.__wcChefes) return;
+    var reduz = false;
+    try { reduz = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) {}
+    var estados = new WeakMap();
+    var fantasmas = [];
+    var poeiras = [];
+    var tremorT = -9;
+    var folhas = {}; /* ato -> {estado,img,quadros,escala,ancoraDir} */
+
+    function agora() { return performance.now() / 1000; }
+    function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+    function suave(u) { return u * u * (3 - 2 * u); }
+    function ehChefe(monster) {
+      if (!monster || monster.type !== "boss" || typeof ACTS === "undefined") return 0;
+      for (var i = 1; i < ACTS.length && i < 10; i++) {
+        if (ACTS[i] && monster.name === ACTS[i].boss) return i + 1;
+      }
+      return 0;
+    }
+    function atoAtual() {
+      try { return (typeof mon24AtoAtual === "function") ? mon24AtoAtual() : 1; }
+      catch (e) { return 1; }
+    }
+    function folhaDe(ato) {
+      if (!folhas[ato]) {
+        folhas[ato] = { estado: "idle", img: null, quadros: null, escala: 0, ancoraDir: 0 };
+      }
+      return folhas[ato];
+    }
+
+    /* branco/cinza claro sem saturação vira transparente (fundo da folha,
+       inclusive bolsões entre braço/corpo/pernas); funciona igual se a folha
+       já vier transparente. Não toca nas cores do personagem. */
+    function trataFundo(c, W, H) {
+      var id = c.getImageData(0, 0, W, H);
+      var d = id.data;
+      for (var i = 0; i < d.length; i += 4) {
+        if (d[i + 3] === 0) continue;
+        var mn = Math.min(d[i], d[i + 1], d[i + 2]);
+        var mx = Math.max(d[i], d[i + 1], d[i + 2]);
+        if (mx - mn < 28 && mn > 200) {
+          d[i + 3] = mn > 235 ? 0 : Math.round(d[i + 3] * (235 - mn) / 35);
+        }
+      }
+      c.putImageData(id, 0, 0);
+      return d;
+    }
+
+    /* Recorte por conteúdo: rotula os componentes opacos da folha, acha o
+       componente principal de cada um dos 12 quadros e agrupa os pedaços
+       soltos (efeitos, fumaça, faíscas) ao quadro do componente principal
+       mais próximo. Assim, efeito que cruza a grade não corta o chefe nem
+       vaza para o quadro vizinho. */
+    function montaQuadros(f) {
+      var img = f.img;
+      var W = img.naturalWidth, H = img.naturalHeight;
+      if (!W || !H) throw new Error("folha sem tamanho");
+      var folha = document.createElement("canvas");
+      folha.width = W; folha.height = H;
+      var fc = folha.getContext("2d", { willReadFrequently: true });
+      fc.drawImage(img, 0, 0);
+      var d = trataFundo(fc, W, H);
+      var total = W * H;
+      var rotulo = new Int32Array(total);
+      var pilha = new Int32Array(total);
+      var comps = [null]; /* id -> {size,x0,y0,x1,y1,cx,cy} */
+      var minTam = Math.max(10, Math.round(total / 100000));
+      for (var inicio = 0; inicio < total; inicio++) {
+        if (rotulo[inicio] || d[inicio * 4 + 3] <= 10) continue;
+        var id = comps.length;
+        var topo = 0;
+        pilha[topo++] = inicio;
+        rotulo[inicio] = id;
+        var size = 0, x0 = W, y0 = H, x1 = -1, y1 = -1;
+        while (topo > 0) {
+          var p = pilha[--topo];
+          var px = p % W, py = (p / W) | 0;
+          size++;
+          if (px < x0) x0 = px;
+          if (px > x1) x1 = px;
+          if (py < y0) y0 = py;
+          if (py > y1) y1 = py;
+          for (var dy = -1; dy <= 1; dy++) {
+            var ny = py + dy;
+            if (ny < 0 || ny >= H) continue;
+            for (var dx = -1; dx <= 1; dx++) {
+              var nx = px + dx;
+              if (nx < 0 || nx >= W || (!dx && !dy)) continue;
+              var np = ny * W + nx;
+              if (!rotulo[np] && d[np * 4 + 3] > 10) {
+                rotulo[np] = id;
+                pilha[topo++] = np;
+              }
+            }
+          }
+        }
+        comps.push({ size: size, x0: x0, y0: y0, x1: x1, y1: y1,
+                     cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 });
+      }
+      var uteis = [];
+      for (var i = 1; i < comps.length; i++) {
+        if (comps[i].size >= minTam) uteis.push(i);
+      }
+      if (uteis.length < 12) throw new Error("folha sem quadros");
+      /* componente principal de cada quadro: o maior com centro na célula */
+      var principais = [];
+      for (var r = 0; r < 3; r++) {
+        principais.push([]);
+        for (var c = 0; c < 4; c++) {
+          var melhor = 0;
+          for (var u = 0; u < uteis.length; u++) {
+            var cp = comps[uteis[u]];
+            if (cp.cx >= c * W / 4 && cp.cx < (c + 1) * W / 4 &&
+                cp.cy >= r * H / 3 && cp.cy < (r + 1) * H / 3 &&
+                (!melhor || cp.size > comps[melhor].size)) melhor = uteis[u];
+          }
+          if (!melhor) {
+            var ccx = (c + 0.5) * W / 4, ccy = (r + 0.5) * H / 3, melhorNota = -1;
+            for (var v = 0; v < uteis.length; v++) {
+              var cq = comps[uteis[v]];
+              var nota = cq.size / (1 + Math.pow((cq.cx - ccx) / (W / 4), 2) +
+                                          Math.pow((cq.cy - ccy) / (H / 3), 2));
+              if (nota > melhorNota) { melhorNota = nota; melhor = uteis[v]; }
+            }
+          }
+          principais[r].push(melhor);
+        }
+      }
+      /* cada componente vai para o quadro do principal mais próximo */
+      var quadroDoComp = new Int16Array(comps.length);
+      for (var k = 0; k < quadroDoComp.length; k++) quadroDoComp[k] = -1;
+      var caixas = [];
+      for (var r2 = 0; r2 < 3; r2++) {
+        caixas.push([null, null, null, null]);
+        for (var c2 = 0; c2 < 4; c2++) quadroDoComp[principais[r2][c2]] = r2 * 4 + c2;
+      }
+      for (var w = 0; w < uteis.length; w++) {
+        var cid = uteis[w];
+        var comp = comps[cid];
+        var destino = quadroDoComp[cid];
+        if (destino < 0) {
+          var melhorD = Infinity;
+          for (var r3 = 0; r3 < 3; r3++) {
+            for (var c3 = 0; c3 < 4; c3++) {
+              var mb = comps[principais[r3][c3]];
+              var ddx = Math.max(mb.x0 - comp.cx, 0, comp.cx - mb.x1) / (W / 4);
+              var ddy = Math.max(mb.y0 - comp.cy, 0, comp.cy - mb.y1) / (H / 3);
+              var dist = ddx * ddx + ddy * ddy;
+              if (dist < melhorD) { melhorD = dist; destino = r3 * 4 + c3; }
+            }
+          }
+          quadroDoComp[cid] = destino;
+        }
+        var lr = (destino / 4) | 0, lc = destino % 4;
+        var caixa = caixas[lr][lc];
+        if (!caixa) caixas[lr][lc] = [comp.x0, comp.y0, comp.x1, comp.y1];
+        else {
+          caixa[0] = Math.min(caixa[0], comp.x0);
+          caixa[1] = Math.min(caixa[1], comp.y0);
+          caixa[2] = Math.max(caixa[2], comp.x1);
+          caixa[3] = Math.max(caixa[3], comp.y1);
+        }
+      }
+      f.quadros = [];
+      for (var linha = 0; linha < 3; linha++) {
+        f.quadros.push([]);
+        for (var col = 0; col < 4; col++) {
+          var bx = caixas[linha][col];
+          if (!bx) throw new Error("quadro vazio");
+          var mnX = Math.max(0, bx[0] - 2), mnY = Math.max(0, bx[1] - 2);
+          var mxX = Math.min(W - 1, bx[2] + 2), mxY = Math.min(H - 1, bx[3] + 2);
+          var cv = document.createElement("canvas");
+          cv.width = mxX - mnX + 1;
+          cv.height = mxY - mnY + 1;
+          var cc = cv.getContext("2d", { willReadFrequently: true });
+          cc.drawImage(folha, mnX, mnY, cv.width, cv.height, 0, 0, cv.width, cv.height);
+          /* apaga o que pertence a outro quadro (efeito do vizinho) */
+          var imgd = cc.getImageData(0, 0, cv.width, cv.height);
+          var dd = imgd.data;
+          var meu = linha * 4 + col;
+          for (var yy = 0; yy < cv.height; yy++) {
+            var base = (mnY + yy) * W + mnX;
+            for (var xx = 0; xx < cv.width; xx++) {
+              if (quadroDoComp[rotulo[base + xx]] !== meu) {
+                dd[(yy * cv.width + xx) * 4 + 3] = 0;
+              }
+            }
+          }
+          cc.putImageData(imgd, 0, 0);
+          f.quadros[linha].push({ cv: cv, w: cv.width, h: cv.height });
+        }
+      }
+      var alturaBoss = (typeof MON24_ALTURA !== "undefined" && MON24_ALTURA.boss) || 195.5;
+      var refH = Math.max.apply(null, f.quadros[0].map(function (q) { return q.h; }));
+      var refW = f.quadros[0].reduce(function (s, q) { return s + q.w; }, 0) / 4;
+      f.escala = alturaBoss / refH;
+      f.ancoraDir = (refW / 2) * f.escala;
+    }
+
+    function carrega(ato, prioridade) {
+      if (ato < 2 || ato > 10) return;
+      var f = folhaDe(ato);
+      if (f.estado === "loading") {
+        if (prioridade === "high" && f.img && "fetchPriority" in f.img) f.img.fetchPriority = "high";
+        return;
+      }
+      if (f.estado !== "idle") return; /* ready ou failed: uma tentativa só */
+      f.estado = "loading";
+      f.img = new Image();
+      f.img.decoding = "async";
+      if ("fetchPriority" in f.img) f.img.fetchPriority = prioridade || "low";
+      f.img.addEventListener("load", function () {
+        try {
+          montaQuadros(f);
+          f.estado = "ready";
+          console.log("chefe ato" + ato + ": folha de ações ligada");
+        } catch (e) {
+          f.estado = "failed";
+          console.log("chefe ato" + ato + ": folha inválida, desenho atual mantido");
+        }
+      }, { once: true });
+      f.img.addEventListener("error", function () {
+        f.estado = "failed"; /* ainda não subiu: desenho atual, sem loop de retry */
+      }, { once: true });
+      f.img.src = "chefe_ato" + ato + "_acoes.png";
+      if (f.img.decode) f.img.decode().catch(function () {});
+    }
+
+    /* linha/coluna do quadro conforme o estado (puro, testável) */
+    function quadroPara(t, movendo, a) {
+      if (reduz) return { linha: 0, coluna: 0 };
+      if (a > 0) {
+        return { linha: 2, coluna: a < 0.25 ? 0 : a < 0.55 ? 1 : a < 0.85 ? 2 : 3 };
+      }
+      if (movendo) return { linha: 1, coluna: Math.floor(t * 8) % 4 };
+      var seq = [0, 1, 2, 3, 2, 1];
+      return { linha: 0, coluna: seq[Math.floor(t * 2.2) % 6] };
+    }
+
+    function estadoDe(monster) {
+      var e = estados.get(monster);
+      if (!e) {
+        e = { hp: monster.hp, x: monster.x, vivo: !!monster.alive, danoT: -9, golpe: false };
+        estados.set(monster, e);
+      }
+      return e;
+    }
+
+    function soltaPoeira(x, n) {
+      if (reduz) return;
+      for (var i = 0; i < n; i++) {
+        if (poeiras.length >= 60) poeiras.shift();
+        poeiras.push({
+          x: x + (Math.random() * 26 - 13), y: GROUND_Y - 2,
+          vx: Math.random() * 36 - 18, vy: -(8 + Math.random() * 26),
+          vida: 0, ttl: 0.45 + Math.random() * 0.4, tam: 2 + Math.random() * 3
+        });
+      }
+    }
+
+    function desenhaQuadro(f, q, x, face, lunge, bob, tilt, squash, alpha, rot) {
+      var dw = q.w * f.escala, dh = q.h * f.escala;
+      ctx.save();
+      if (alpha !== undefined) ctx.globalAlpha = alpha;
+      ctx.translate(x + face * (lunge || 0), GROUND_Y + (bob || 0));
+      if (rot) ctx.rotate(rot);
+      ctx.rotate(face * (tilt || 0));
+      ctx.scale(face > 0 ? -1 : 1, squash || 1);
+      /* borda direita ancorada: o corpo fica no lugar e o golpe estende p/ frente */
+      ctx.drawImage(q.cv, -dw + f.ancoraDir, -dh, dw, dh);
+      ctx.restore();
+    }
+
+    var drawMonAntesChefes = drawMonsterSprite;
+    drawMonsterSprite = function (monster, screenX) {
+      var ato = ehChefe(monster);
+      /* pré-carga discreta no ato correspondente, prioridade alta com o chefe na tela */
+      if (ato) carrega(ato, "high");
+      else {
+        var atual = atoAtual();
+        if (atual >= 2 && atual <= 10) carrega(atual, "low");
+      }
+      var f = ato ? folhaDe(ato) : null;
+      if (!f || f.estado !== "ready") {
+        return drawMonAntesChefes.apply(this, arguments);
+      }
+      var t = agora();
+      var e = estadoDe(monster);
+      var face = monster.facing >= 0 ? 1 : -1;
+
+      if (!monster.alive) {
+        if (e.vivo) {
+          e.vivo = false;
+          fantasmas.push({ f: f, q: f.quadros[0][0], x: monster.x, face: face, t0: t, ttl: 1.0 });
+          if (fantasmas.length > 8) fantasmas.shift();
+          soltaPoeira(monster.x, 16);
+          if (!reduz) tremorT = t;
+        }
+        return;
+      }
+      e.vivo = true;
+      if (screenX < -300 || screenX > WORLD_W + 300) { e.x = monster.x; e.hp = monster.hp; return; }
+
+      var movendo = Math.abs(monster.x - e.x) > 0.03;
+      e.x = monster.x;
+      if (monster.hp < e.hp - 0.5) e.danoT = t;
+      e.hp = monster.hp;
+      var max = monster.attackCooldownMax || 1;
+      var a = clamp01(((monster.attackCooldown || 0) - max * 0.65) / (max * 0.35));
+      if (a > 0.72 && !e.golpe) { e.golpe = true; soltaPoeira(monster.x + face * 26, 5); }
+      else if (a < 0.2) e.golpe = false;
+
+      var x = Math.round(screenX);
+      var bob = reduz ? 0 : (movendo ? -Math.abs(Math.cos(t * 9)) * 2 : Math.sin(t * 2.5) * 0.9);
+      var dx = 0;
+      var desdeDano = t - e.danoT;
+      if (!reduz && desdeDano < 0.28) {
+        var fd = 1 - desdeDano / 0.28;
+        dx = -face * 7 * fd * fd + Math.sin(t * 78) * 2.2 * fd;
+        ctx.save();
+        ctx.globalAlpha = 0.32 * fd;
+        ctx.fillStyle = "#ff5040";
+        ctx.beginPath();
+        ctx.ellipse(x, GROUND_Y - 75, 51, 78, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      /* sombra elíptica, mesmo tamanho da atual do boss */
+      ctx.save();
+      ctx.fillStyle = "rgba(0,0,0,.36)";
+      ctx.beginPath();
+      ctx.ellipse(x, GROUND_Y, 32, 5.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      var sel = quadroPara(t, movendo, a);
+      desenhaQuadro(f, f.quadros[sel.linha][sel.coluna], x + dx, face,
+        a * 7, bob, a * 0.06, 1 - a * 0.05);
+      if (typeof drawActorBars === "function") drawActorBars(monster, screenX);
+    };
+    window.drawMonsterSprite = drawMonsterSprite;
+
+    /* queda da morte, poeira e tremor de boss, nos mesmos moldes dos demais mobs */
+    if (typeof drawWorld === "function") {
+      var drawWorldAntesChefes = drawWorld;
+      var ultimoDesenho = 0;
+      drawWorld = function () {
+        var t = agora();
+        var tremor = (!reduz && t - tremorT < 0.32) ? 3.2 * (1 - (t - tremorT) / 0.32) : 0;
+        var r;
+        if (tremor > 0.1) {
+          ctx.save();
+          ctx.translate(Math.sin(t * 90) * tremor, Math.cos(t * 77) * tremor * 0.6);
+          try { r = drawWorldAntesChefes.apply(this, arguments); }
+          finally { ctx.restore(); }
+        } else {
+          r = drawWorldAntesChefes.apply(this, arguments);
+        }
+        try {
+          var run = (typeof activeRun === "function") ? activeRun() : null;
+          var cameraX = run && run.mode === "campaign" ? run.cameraX : 0;
+          for (var i = fantasmas.length - 1; i >= 0; i--) {
+            var g = fantasmas[i];
+            var idade = t - g.t0;
+            if (idade >= g.ttl) { fantasmas.splice(i, 1); continue; }
+            var u = clamp01(idade / g.ttl);
+            var sx = g.x - cameraX;
+            if (sx < -340 || sx > WORLD_W + 340) continue;
+            desenhaQuadro(g.f, g.q, sx, g.face, 0, reduz ? 0 : suave(u) * 5, 0, 1,
+              reduz ? 1 - u : (u < 0.55 ? 1 : 1 - (u - 0.55) / 0.45),
+              reduz ? 0 : -g.face * suave(clamp01(u * 1.25)) * 1.32);
+          }
+          var dt = ultimoDesenho ? Math.min(0.05, t - ultimoDesenho) : 0.016;
+          ultimoDesenho = t;
+          for (var j = poeiras.length - 1; j >= 0; j--) {
+            var p = poeiras[j];
+            p.vida += dt;
+            if (p.vida >= p.ttl) { poeiras.splice(j, 1); continue; }
+            p.vy += -30 * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            var px = p.x - cameraX;
+            if (px < -30 || px > WORLD_W + 30) continue;
+            ctx.save();
+            ctx.globalAlpha = 1 - p.vida / p.ttl;
+            ctx.fillStyle = "rgba(214,198,168,.55)";
+            ctx.beginPath();
+            ctx.arc(px, p.y, p.tam, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        } catch (err) {}
+        return r;
+      };
+      window.drawWorld = drawWorld;
+    }
+
+    /* selo de versão atualizado */
+    try {
+      var divs = document.querySelectorAll("div");
+      for (var i = 0; i < divs.length; i++) {
+        if (divs[i].textContent.indexOf("filtros v2") === 0 &&
+            divs[i].textContent.indexOf("chefes v1") < 0) {
+          divs[i].textContent = divs[i].textContent.replace("chefe1 v1", "chefes v1");
+          if (divs[i].textContent.indexOf("chefes v1") < 0) {
+            divs[i].textContent += " · chefes v1";
+          }
+          break;
+        }
+      }
+    } catch (e) {}
+
+    var atoInicial = atoAtual();
+    if (atoInicial >= 2 && atoInicial <= 10) carrega(atoInicial, "low");
+
+    window.__wcChefes = {
+      estado: function (ato) { return folhaDe(ato).estado; },
+      quadros: function (ato) { return folhaDe(ato).quadros; },
+      quadroPara: quadroPara,
+      carrega: carrega,
+      ehChefe: ehChefe
+    };
+    console.log("chefes atos 2-10: ligado (aguardando folhas chefe_atoN_acoes.png)");
+  } catch (e) {
+    console.log("chefes atos 2-10 erro: " + e.message);
+  }
+})();
+
+
 /* Modo teste do Caio (?teste=1 ou botão "Modo teste"): tudo em nível máximo e
    todas as fases/atos/dificuldades liberados, para testar o jogo inteiro.
    Segurança do progresso: no modo teste, NENHUMA escrita chega ao save
