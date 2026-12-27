@@ -20178,6 +20178,72 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
   }
 })();
 
+
+/* Filtros do inventário: a campanha continua rodando com a janela aberta e
+   cada evento de combate reconstrói o modal (innerHTML), o que destruía o
+   select aberto dos filtros (Ordem/Tipo/Herói) antes de dar para escolher.
+   Enquanto um select do modal estiver aberto, a reconstrução espera; ao
+   escolher (change) ou fechar (blur/clique fora), ela acontece na hora. */
+;(function () {
+  try {
+    if (window.__wcFiltroAberto) return;
+    window.__wcFiltroAberto = 1;
+    var aberto = null, pendente = false, desde = 0;
+    function ehSelect(el) {
+      return !!(el && el.tagName === "SELECT" && el.closest && el.closest("#modalContent"));
+    }
+    function flush() {
+      if (pendente && !aberto) {
+        pendente = false;
+        try { renderModal(); } catch (e) {}
+      }
+    }
+    function fecha() {
+      if (!aberto) return;
+      aberto = null;
+      setTimeout(flush, 50);
+    }
+    document.addEventListener("mousedown", function (e) {
+      if (ehSelect(e.target)) { aberto = e.target; desde = Date.now(); }
+    }, true);
+    document.addEventListener("keydown", function (e) {
+      if (ehSelect(e.target) && [" ", "Enter", "ArrowDown", "ArrowUp"].indexOf(e.key) >= 0) {
+        aberto = e.target; desde = Date.now();
+      } else if (e.key === "Escape") {
+        fecha();
+      }
+    }, true);
+    /* Escolheu a opção: libera antes do onchange do filtro, que chama
+       renderModal e aplica a escolha na hora. Se algum select não
+       re-renderizar no onchange, o flush aplica a atualização pendente. */
+    document.addEventListener("change", function (e) {
+      if (e.target === aberto) fecha();
+    }, true);
+    document.addEventListener("focusout", function (e) {
+      if (e.target === aberto) fecha();
+    }, true);
+    document.addEventListener("click", function (e) {
+      if (!aberto) return;
+      if (e.target !== aberto) fecha();
+      else if (Date.now() - desde > 400) fecha();
+    }, true);
+    var renderModalAntesFiltro = renderModal;
+    renderModal = function () {
+      if (aberto && aberto.isConnected && Date.now() - desde < 60000) {
+        pendente = true;
+        return;
+      }
+      aberto = null;
+      pendente = false;
+      return renderModalAntesFiltro.apply(this, arguments);
+    };
+    window.renderModal = renderModal;
+    console.log("filtros do inventario: ligado");
+  } catch (e) {
+    console.log("filtros do inventario erro: " + e.message);
+  }
+})();
+
 </script>
 </body>
 </html>
