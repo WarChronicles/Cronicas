@@ -20179,68 +20179,173 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
 })();
 
 
-/* Filtros do inventário: a campanha continua rodando com a janela aberta e
-   cada evento de combate reconstrói o modal (innerHTML), o que destruía o
-   select aberto dos filtros (Ordem/Tipo/Herói) antes de dar para escolher.
-   Enquanto um select do modal estiver aberto, a reconstrução espera; ao
-   escolher (change) ou fechar (blur/clique fora), ela acontece na hora. */
+/* Filtros do inventário (v2): os selects nativos do modal fechavam sozinhos.
+   A trava anterior só segurava renderModal(), mas vários patches mexem direto
+   no #modalContent por setInterval/MutationObserver/clique (ex.: seção de
+   bônus a cada 500ms, clique que reconstrói #inv43-det), e qualquer mutação
+   dessas fecha o popup nativo. Agora os selects do modal abrem um menu
+   próprio, montado fora do modal (portal no body): reconstrução nenhuma do
+   inventário destrói nem fecha o menu. Enquanto ele está aberto, renderModal
+   também espera; ao escolher, o filtro aplica na hora. */
 ;(function () {
   try {
-    if (window.__wcFiltroAberto) return;
-    window.__wcFiltroAberto = 1;
-    var aberto = null, pendente = false, desde = 0;
-    function ehSelect(el) {
+    if (window.__wcFiltroV2) return;
+    window.__wcFiltroV2 = 1;
+    window.__wcVersaoFiltros = "2026-12-27b";
+
+    var st = document.createElement("style");
+    st.textContent =
+      ".wc-menu-sel{position:fixed;z-index:99999;min-width:180px;max-width:min(320px,92vw);" +
+      "max-height:52vh;overflow-y:auto;background:#1c2440;border:1px solid #53617f;" +
+      "border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.55);padding:4px;" +
+      "font:13px system-ui,Arial,sans-serif;color:#fff}" +
+      ".wc-menu-sel .wc-op{padding:8px 12px;border-radius:6px;cursor:pointer;" +
+      "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;outline:none}" +
+      ".wc-menu-sel .wc-op:hover,.wc-menu-sel .wc-op:focus{background:#2e3a5f}" +
+      ".wc-menu-sel .wc-op.sel{color:#ffd76a;font-weight:700}" +
+      ".wc-menu-sel .wc-op[aria-disabled='true']{opacity:.45;cursor:default}";
+    document.head.appendChild(st);
+
+    /* selo discreto de versão: confirma visualmente que o arquivo novo carregou */
+    var selo = document.createElement("div");
+    selo.textContent = "filtros v2";
+    selo.title = "War Chronicles — correção dos filtros " + window.__wcVersaoFiltros;
+    selo.style.cssText = "position:fixed;left:6px;bottom:4px;z-index:99998;" +
+      "font:10px system-ui,Arial,sans-serif;color:#8fa0c4;opacity:.45;pointer-events:none";
+    document.body.appendChild(selo);
+
+    var menu = null, ancora = null, pendente = false;
+
+    function ehSelectModal(el) {
       return !!(el && el.tagName === "SELECT" && el.closest && el.closest("#modalContent"));
     }
     function flush() {
-      if (pendente && !aberto) {
+      if (pendente && !menu) {
         pendente = false;
         try { renderModal(); } catch (e) {}
       }
     }
-    function fecha() {
-      if (!aberto) return;
-      aberto = null;
-      setTimeout(flush, 50);
+    function fechar(devolverFoco, aplicarPendente) {
+      if (!menu) return;
+      var a = ancora;
+      menu.remove();
+      menu = null;
+      ancora = null;
+      if (devolverFoco && a && a.isConnected) { try { a.focus(); } catch (e) {} }
+      if (aplicarPendente !== false) setTimeout(flush, 30);
     }
+    function posicionar() {
+      if (!menu || !ancora || !ancora.isConnected) return;
+      var r = ancora.getBoundingClientRect();
+      menu.style.minWidth = Math.max(180, r.width) + "px";
+      var alt = menu.offsetHeight, larg = menu.offsetWidth;
+      var x = Math.min(r.left, window.innerWidth - larg - 8);
+      var y = r.bottom + 4;
+      if (y + alt > window.innerHeight - 8 && r.top - alt - 4 > 8) y = r.top - alt - 4;
+      menu.style.left = Math.max(4, x) + "px";
+      menu.style.top = Math.max(4, y) + "px";
+    }
+    function escolher(valor) {
+      var a = ancora;
+      fechar(false, false);
+      pendente = false;
+      if (!a) return;
+      if (a.isConnected) {
+        a.value = valor;
+        a.dispatchEvent(new Event("input", { bubbles: true }));
+        a.dispatchEvent(new Event("change", { bubbles: true }));
+        try { a.focus(); } catch (e) {}
+      } else {
+        /* o modal foi reconstruído com o menu aberto: chama o handler direto */
+        var oc = a.getAttribute("onchange") || "";
+        var m = oc.match(/^\s*([A-Za-z_$][\w$]*)\s*\(\s*this\.value\s*\)/);
+        if (m && typeof window[m[1]] === "function") window[m[1]](valor);
+        else try { renderModal(); } catch (e) {}
+      }
+    }
+    function abrir(select) {
+      fechar(false, false);
+      ancora = select;
+      menu = document.createElement("div");
+      menu.className = "wc-menu-sel";
+      menu.setAttribute("role", "listbox");
+      var atual = select.value;
+      Array.prototype.forEach.call(select.options, function (op) {
+        var item = document.createElement("div");
+        item.className = "wc-op" + (op.value === atual ? " sel" : "");
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", op.value === atual ? "true" : "false");
+        if (op.disabled) item.setAttribute("aria-disabled", "true");
+        item.tabIndex = -1;
+        item.textContent = (op.value === atual ? "✓ " : "") + op.textContent;
+        item.dataset.valor = op.value;
+        item.addEventListener("mousedown", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!op.disabled) escolher(op.value);
+        });
+        menu.appendChild(item);
+      });
+      document.body.appendChild(menu);
+      posicionar();
+      var sel = menu.querySelector(".wc-op.sel") || menu.querySelector(".wc-op");
+      if (sel) { sel.focus(); sel.scrollIntoView({ block: "nearest" }); }
+    }
+
+    /* mousedown: impede o popup nativo (que abre já no mousedown) e abre o nosso */
     document.addEventListener("mousedown", function (e) {
-      if (ehSelect(e.target)) { aberto = e.target; desde = Date.now(); }
+      if (menu && menu.contains(e.target)) return;
+      if (ehSelectModal(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (menu && ancora === e.target) { fechar(true); return; }
+        try { e.target.focus(); } catch (err) {}
+        abrir(e.target);
+      } else if (menu) {
+        fechar(false);
+      }
+    }, true);
+    /* o clique que vem depois do mousedown não pode vazar para os handlers
+       do jogo (um deles reconstrói pedaço do modal a cada clique) */
+    document.addEventListener("click", function (e) {
+      if (ehSelectModal(e.target) || (menu && menu.contains(e.target))) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     }, true);
     document.addEventListener("keydown", function (e) {
-      if (ehSelect(e.target) && [" ", "Enter", "ArrowDown", "ArrowUp"].indexOf(e.key) >= 0) {
-        aberto = e.target; desde = Date.now();
-      } else if (e.key === "Escape") {
-        fecha();
-      }
-    }, true);
-    /* Escolheu a opção: libera antes do onchange do filtro, que chama
-       renderModal e aplica a escolha na hora. Se algum select não
-       re-renderizar no onchange, o flush aplica a atualização pendente. */
-    document.addEventListener("change", function (e) {
-      if (e.target === aberto) fecha();
-    }, true);
-    document.addEventListener("focusout", function (e) {
-      if (e.target === aberto) fecha();
-    }, true);
-    document.addEventListener("click", function (e) {
-      if (!aberto) return;
-      if (e.target !== aberto) fecha();
-      else if (Date.now() - desde > 400) fecha();
-    }, true);
-    var renderModalAntesFiltro = renderModal;
-    renderModal = function () {
-      if (aberto && aberto.isConnected && Date.now() - desde < 60000) {
-        pendente = true;
+      if (menu) {
+        var itens = Array.prototype.slice.call(menu.querySelectorAll(".wc-op"));
+        var i = itens.indexOf(document.activeElement);
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); fechar(true); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); (itens[i + 1] || itens[0]).focus(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); (itens[i - 1] || itens[itens.length - 1]).focus(); }
+        else if ((e.key === "Enter" || e.key === " ") && i >= 0) {
+          e.preventDefault(); e.stopPropagation();
+          if (itens[i].getAttribute("aria-disabled") !== "true") escolher(itens[i].dataset.valor);
+        } else if (e.key === "Tab") { fechar(false); }
         return;
       }
-      aberto = null;
+      if (ehSelectModal(e.target) &&
+          [" ", "Enter", "ArrowDown", "ArrowUp"].indexOf(e.key) >= 0) {
+        e.preventDefault();
+        abrir(e.target);
+      }
+    }, true);
+    window.addEventListener("resize", function () { posicionar(); });
+    document.addEventListener("scroll", function () { posicionar(); }, true);
+
+    /* enquanto o menu está aberto, a reconstrução do modal espera */
+    var renderModalAntesV2 = renderModal;
+    renderModal = function () {
+      if (menu) { pendente = true; return; }
       pendente = false;
-      return renderModalAntesFiltro.apply(this, arguments);
+      return renderModalAntesV2.apply(this, arguments);
     };
     window.renderModal = renderModal;
-    console.log("filtros do inventario: ligado");
+    console.log("filtros do inventario v2: ligado");
   } catch (e) {
-    console.log("filtros do inventario erro: " + e.message);
+    console.log("filtros do inventario v2 erro: " + e.message);
   }
 })();
 
