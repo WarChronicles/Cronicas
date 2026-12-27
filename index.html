@@ -12988,14 +12988,121 @@ const MON24_ORDEM = { 5: [2, 1, 0] };
 const MON24_BARRAS = true;
 const MON24_ANEIS = true;
 const MON24_IMGS = {};
-for (let n = 1; n <= 10; n++) {
-  const im = new Image();
-  im.src = "monstros/monstros_ato" + n + ".png";
-  MON24_IMGS[n] = im;
+const MON24_RECORTES = {};
+const MON24_ESPERANDO = new Set();
+const MON24_FILA_OCIOSA = [];
+let mon24OciosoAgendado = false;
+let mon24OciosoEsperando = false;
+function mon24AtoAtual() {
+  try {
+    const run = activeRun();
+    return clamp(run && run.phase ? run.phase.act : selectedAct, 1, 10);
+  } catch (e) {
+    return 1;
+  }
 }
+function mon24Carrega(ato, prioridade) {
+  ato = clamp(Math.floor(Number(ato) || 1), 1, 10);
+  if (MON24_IMGS[ato]) return MON24_IMGS[ato];
+  const im = new Image();
+  im.decoding = "async";
+  if ("fetchPriority" in im) im.fetchPriority = prioridade || "auto";
+  MON24_IMGS[ato] = im;
+  im.src = "monstros/monstros_ato" + ato + ".png";
+  if (im.decode) im.decode().catch(function () {});
+  return im;
+}
+function mon24AgendaOcioso() {
+  if (mon24OciosoAgendado || !MON24_FILA_OCIOSA.length) return;
+  mon24OciosoAgendado = true;
+  const cb = function () {
+    mon24OciosoAgendado = false;
+    mon24CarregaProximoOcioso();
+  };
+  if (window.requestIdleCallback) window.requestIdleCallback(cb, { timeout: 3000 });
+  else setTimeout(cb, 800);
+}
+function mon24CarregaProximoOcioso() {
+  while (MON24_FILA_OCIOSA.length && MON24_IMGS[MON24_FILA_OCIOSA[0]]) {
+    MON24_FILA_OCIOSA.shift();
+  }
+  if (!MON24_FILA_OCIOSA.length) return;
+  const carregando = Object.keys(MON24_IMGS)
+    .map(Number)
+    .map(function (ato) { return MON24_IMGS[ato]; })
+    .find(function (im) { return im && !im.complete; });
+  if (carregando) {
+    if (!mon24OciosoEsperando) {
+      mon24OciosoEsperando = true;
+      const retoma = function () {
+        mon24OciosoEsperando = false;
+        mon24AgendaOcioso();
+      };
+      carregando.addEventListener("load", retoma, { once: true });
+      carregando.addEventListener("error", retoma, { once: true });
+    }
+    return;
+  }
+  const ato = MON24_FILA_OCIOSA.shift();
+  const im = mon24Carrega(ato, "low");
+  if (im.complete) mon24AgendaOcioso();
+  else {
+    const retoma = function () { mon24AgendaOcioso(); };
+    im.addEventListener("load", retoma, { once: true });
+    im.addEventListener("error", retoma, { once: true });
+  }
+}
+function mon24EnfileiraOcioso(atoAtual) {
+  const ordem = [];
+  for (let ato = atoAtual + 2; ato <= 10; ato++) ordem.push(ato);
+  for (let ato = atoAtual - 1; ato >= 1; ato--) ordem.push(ato);
+  ordem.forEach(function (ato) {
+    if (!MON24_IMGS[ato] && MON24_FILA_OCIOSA.indexOf(ato) < 0) {
+      MON24_FILA_OCIOSA.push(ato);
+    }
+  });
+  mon24AgendaOcioso();
+}
+function mon24Prioriza(ato) {
+  ato = clamp(Math.floor(Number(ato) || 1), 1, 10);
+  const atual = mon24Carrega(ato, "high");
+  if (!atual.complete && "fetchPriority" in atual) atual.fetchPriority = "high";
+  const depois = function () {
+    if (ato < 10) mon24Carrega(ato + 1, "low");
+    mon24EnfileiraOcioso(ato);
+  };
+  if (atual.complete) depois();
+  else if (!MON24_ESPERANDO.has(ato)) {
+    MON24_ESPERANDO.add(ato);
+    const pronto = function () {
+      MON24_ESPERANDO.delete(ato);
+      depois();
+    };
+    atual.addEventListener("load", pronto, { once: true });
+    atual.addEventListener("error", pronto, { once: true });
+  }
+  return atual;
+}
+function mon24Recorte(ato, chave, r, img, kx, ky) {
+  const k = ato + "|" + chave + "|" + r.join(",") + "|" + img.naturalWidth + "x" + img.naturalHeight;
+  if (MON24_RECORTES[k]) return MON24_RECORTES[k];
+  try {
+    const cw = Math.max(1, Math.round(r[2] * kx));
+    const ch = Math.max(1, Math.round(r[3] * ky));
+    const cv = document.createElement("canvas");
+    cv.width = cw;
+    cv.height = ch;
+    cv.getContext("2d").drawImage(img, r[0] * kx, r[1] * ky, r[2] * kx, r[3] * ky, 0, 0, cw, ch);
+    MON24_RECORTES[k] = cv;
+    return cv;
+  } catch (e) {
+    return null;
+  }
+}
+mon24Prioriza(mon24AtoAtual());
 function mon24Fonte(ato, tipo, nome) {
-  const img = MON24_IMGS[ato];
-  if (!img || !img.complete || !img.naturalWidth) return null;
+  const img = MON24_IMGS[ato] || mon24Prioriza(ato);
+  if (!img.complete || !img.naturalWidth) return null;
   const kx = img.naturalWidth / MON24_REF_W;
   const ky = img.naturalHeight / MON24_REF_H;
   const def = MON24_RECT[ato] || MON24_RECT_PADRAO;
@@ -13362,8 +13469,8 @@ function mon24Limpa(ato, chave, r, apaga, img, kx, ky) {
 }
 
 function mon24Fonte(ato, tipo, nome) {
-  const img = MON24_IMGS[ato];
-  if (!img || !img.complete || !img.naturalWidth) return null;
+  const img = MON24_IMGS[ato] || mon24Prioriza(ato);
+  if (!img.complete || !img.naturalWidth) return null;
   const kx = img.naturalWidth / MON24_REF_W;
   const ky = img.naturalHeight / MON24_REF_H;
   const def = MON24_RECT[ato] || MON24_RECT_PADRAO;
@@ -13389,6 +13496,10 @@ function mon24Fonte(ato, tipo, nome) {
   if (lista && lista.length) {
     const cv = mon24Limpa(ato, chave, r, lista, img, kx, ky);
     return { img: cv, sx: 0, sy: 0, sw: cv.width, sh: cv.height, h: h };
+  }
+  const recorte = mon24Recorte(ato, chave, r, img, kx, ky);
+  if (recorte) {
+    return { img: recorte, sx: 0, sy: 0, sw: recorte.width, sh: recorte.height, h: h };
   }
   return {
     img: img,
@@ -20208,7 +20319,7 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
 
     /* selo discreto de versão: confirma visualmente que o arquivo novo carregou */
     var selo = document.createElement("div");
-    selo.textContent = "filtros v2";
+    selo.textContent = "filtros v2 · monstros v1";
     selo.title = "War Chronicles — correção dos filtros " + window.__wcVersaoFiltros;
     selo.style.cssText = "position:fixed;left:6px;bottom:4px;z-index:99998;" +
       "font:10px system-ui,Arial,sans-serif;color:#8fa0c4;opacity:.45;pointer-events:none";
