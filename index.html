@@ -20469,7 +20469,9 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
 ;(function () {
   try {
     if (window.__wcChefe1) return;
-    var SRC = "chefe_ato1_acoes.png";
+    var SRC = "monstros/chefe_ato1_acoes.png";
+    var SRC_ALT = "chefe_ato1_acoes.png"; /* raiz, se não estiver em monstros/ */
+    var tentouAlt = false;
     /* separadores medidos na folha 2144x1056 (a grade não é perfeitamente
        regular: os quadros cruzam os limites de 536x352) */
     var SEP_X = [0, 502, 1053, 1610, 2144];
@@ -20581,8 +20583,14 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
         }
       }, { once: true });
       img.addEventListener("error", function () {
-        estado = "failed"; /* ainda não subiu: desenho atual, sem loop de retry */
-      }, { once: true });
+        if (!tentouAlt) { /* tenta o outro caminho uma vez só */
+          tentouAlt = true;
+          img.src = SRC_ALT;
+          if (img.decode) img.decode().catch(function () {});
+          return;
+        }
+        estado = "failed"; /* não está em nenhum dos dois: desenho atual, sem loop de retry */
+      });
       img.src = SRC;
       if (img.decode) img.decode().catch(function () {});
     }
@@ -20787,7 +20795,7 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
 })();
 
 
-/* Chefes dos Atos 2 a 10 quadro a quadro: folhas chefe_atoN_acoes.png na raiz
+/* Chefes dos Atos 2 a 10 quadro a quadro: folhas monstros/chefe_atoN_acoes.png (ou na raiz)
    (3 linhas x 4 colunas: parado, andando, ataque próprio de cada chefe —
    desenhos aprovados pelo Caio, sem modificar a arte). Mesmo padrão do chefe
    do Ato 1: enquanto a folha não estiver no repositório (404/erro), o desenho
@@ -21019,9 +21027,15 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
         }
       }, { once: true });
       f.img.addEventListener("error", function () {
-        f.estado = "failed"; /* ainda não subiu: desenho atual, sem loop de retry */
-      }, { once: true });
-      f.img.src = "chefe_ato" + ato + "_acoes.png";
+        if (!f.tentouAlt) { /* tenta a raiz uma vez só */
+          f.tentouAlt = true;
+          f.img.src = "chefe_ato" + ato + "_acoes.png";
+          if (f.img.decode) f.img.decode().catch(function () {});
+          return;
+        }
+        f.estado = "failed"; /* não está em nenhum dos dois: desenho atual, sem loop de retry */
+      });
+      f.img.src = "monstros/chefe_ato" + ato + "_acoes.png";
       if (f.img.decode) f.img.decode().catch(function () {});
     }
 
