@@ -20481,6 +20481,7 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
     var quadros = null; /* [linha][coluna] = {cv,w,h} recortado e cacheado */
     var escala = 0; /* px da folha -> px na tela, comum a todos os quadros */
     var ancoraDir = 0; /* distância da borda direita do quadro ao centro do chefe */
+    var refCorpoH = 0; /* altura do corpo no parado, referência p/ normalizar quadros */
     var reduz = false;
     try { reduz = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) {}
     var estados = new WeakMap();
@@ -20552,11 +20553,14 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
           cv.width = mxX - mnX + 1;
           cv.height = mxY - mnY + 1;
           cv.getContext("2d").drawImage(folha, mnX, mnY, cv.width, cv.height, 0, 0, cv.width, cv.height);
-          quadros[linha].push({ cv: cv, w: cv.width, h: cv.height });
+          quadros[linha].push({ cv: cv, w: cv.width, h: cv.height,
+            corpoH: cv.height, corpoDir: cv.width, peBaixo: 0 });
         }
       }
       var alturaBoss = (typeof MON24_ALTURA !== "undefined" && MON24_ALTURA.boss) || 195.5;
-      var refH = Math.max.apply(null, quadros[0].map(function (q) { return q.h; }));
+      var refH = quadros[0].map(function (q) { return q.corpoH; })
+        .sort(function (a, b) { return a - b; })[2];
+      refCorpoH = refH;
       var refW = quadros[0].reduce(function (s, q) { return s + q.w; }, 0) / 4;
       escala = alturaBoss / refH;
       ancoraDir = (refW / 2) * escala;
@@ -20628,7 +20632,12 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
     }
 
     function desenhaQuadro(q, x, face, lunge, bob, tilt, squash, alpha, rot) {
-      var dw = q.w * escala, dh = q.h * escala;
+      /* normaliza a altura do corpo por quadro (a folha gera poses com
+         alturas diferentes entre linhas) e ancora nos pés do corpo:
+         sem isso o chefe encolhe/cresce e parece pular ao trocar de quadro */
+      var norm = Math.max(0.85, Math.min(1.28, refCorpoH / q.corpoH));
+      var esc = escala * norm;
+      var dw = q.w * esc, dh = q.h * esc;
       ctx.save();
       if (alpha !== undefined) ctx.globalAlpha = alpha;
       ctx.translate(x + face * (lunge || 0), GROUND_Y + (bob || 0));
@@ -20636,7 +20645,7 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
       ctx.rotate(face * (tilt || 0));
       ctx.scale(face > 0 ? -1 : 1, squash || 1);
       /* borda direita ancorada: o corpo fica no lugar e a garra estende p/ frente */
-      ctx.drawImage(q.cv, -dw + ancoraDir, -dh, dw, dh);
+      ctx.drawImage(q.cv, -q.corpoDir * esc + ancoraDir, -dh + q.peBaixo * esc, dw, dh);
       ctx.restore();
     }
 
@@ -20679,7 +20688,7 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
       else if (a < 0.2) e.golpe = false;
 
       var x = Math.round(screenX);
-      var bob = reduz ? 0 : (movendo ? -Math.abs(Math.cos(t * 9)) * 2 : Math.sin(t * 2.5) * 0.9);
+      var bob = reduz ? 0 : (movendo ? 0 : Math.sin(t * 2.5) * 0.7);
       var dx = 0;
       var desdeDano = t - e.danoT;
       if (!reduz && desdeDano < 0.28) {
@@ -20994,11 +21003,15 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
             }
           }
           cc.putImageData(imgd, 0, 0);
-          f.quadros[linha].push({ cv: cv, w: cv.width, h: cv.height });
+          var cp = comps[principais[linha][col]];
+          f.quadros[linha].push({ cv: cv, w: cv.width, h: cv.height,
+            corpoH: cp.y1 - cp.y0 + 1, corpoDir: cp.x1 - mnX, peBaixo: mxY - cp.y1 });
         }
       }
       var alturaBoss = (typeof MON24_ALTURA !== "undefined" && MON24_ALTURA.boss) || 195.5;
-      var refH = Math.max.apply(null, f.quadros[0].map(function (q) { return q.h; }));
+      var refH = f.quadros[0].map(function (q) { return q.corpoH; })
+        .sort(function (a, b) { return a - b; })[2];
+      f.refCorpoH = refH;
       var refW = f.quadros[0].reduce(function (s, q) { return s + q.w; }, 0) / 4;
       f.escala = alturaBoss / refH;
       f.ancoraDir = (refW / 2) * f.escala;
@@ -21072,7 +21085,9 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
     }
 
     function desenhaQuadro(f, q, x, face, lunge, bob, tilt, squash, alpha, rot) {
-      var dw = q.w * f.escala, dh = q.h * f.escala;
+      var norm = Math.max(0.85, Math.min(1.28, f.refCorpoH / q.corpoH));
+      var esc = f.escala * norm;
+      var dw = q.w * esc, dh = q.h * esc;
       ctx.save();
       if (alpha !== undefined) ctx.globalAlpha = alpha;
       ctx.translate(x + face * (lunge || 0), GROUND_Y + (bob || 0));
@@ -21080,7 +21095,7 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
       ctx.rotate(face * (tilt || 0));
       ctx.scale(face > 0 ? -1 : 1, squash || 1);
       /* borda direita ancorada: o corpo fica no lugar e o golpe estende p/ frente */
-      ctx.drawImage(q.cv, -dw + f.ancoraDir, -dh, dw, dh);
+      ctx.drawImage(q.cv, -q.corpoDir * esc + f.ancoraDir, -dh + q.peBaixo * esc, dw, dh);
       ctx.restore();
     }
 
@@ -21124,7 +21139,7 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
       else if (a < 0.2) e.golpe = false;
 
       var x = Math.round(screenX);
-      var bob = reduz ? 0 : (movendo ? -Math.abs(Math.cos(t * 9)) * 2 : Math.sin(t * 2.5) * 0.9);
+      var bob = reduz ? 0 : (movendo ? 0 : Math.sin(t * 2.5) * 0.7);
       var dx = 0;
       var desdeDano = t - e.danoT;
       if (!reduz && desdeDano < 0.28) {
@@ -21521,12 +21536,16 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
             }
           }
           cc.putImageData(imgd, 0, 0);
-          f.quadros[linha].push({ cv: cv, w: cv.width, h: cv.height });
+          var cp = comps[principais[linha][col]];
+          f.quadros[linha].push({ cv: cv, w: cv.width, h: cv.height,
+            corpoH: cp.y1 - cp.y0 + 1, corpoDir: cp.x1 - mnX, peBaixo: mxY - cp.y1 });
         }
       }
       var alturas = (typeof MON24_ALTURA !== "undefined") ? MON24_ALTURA : {};
       var alturaAlvo = (m === 4 ? (alturas.master || 110.5) : (alturas.regular || 85));
-      var refH = Math.max.apply(null, f.quadros[0].map(function (q) { return q.h; }));
+      var refH = f.quadros[0].map(function (q) { return q.corpoH; })
+        .sort(function (a, b) { return a - b; })[2];
+      f.refCorpoH = refH;
       var refW = f.quadros[0].reduce(function (s, q) { return s + q.w; }, 0) / 4;
       f.escala = alturaAlvo / refH;
       f.ancoraDir = (refW / 2) * f.escala;
@@ -21606,7 +21625,8 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
     }
 
     function desenhaQuadro(f, q, x, face, lunge, bob, tilt, squash, alpha, rot, fator) {
-      var esc = f.escala * (fator || 1);
+      var norm = Math.max(0.85, Math.min(1.28, f.refCorpoH / q.corpoH));
+      var esc = f.escala * norm * (fator || 1);
       var dw = q.w * esc, dh = q.h * esc;
       ctx.save();
       if (alpha !== undefined) ctx.globalAlpha = alpha;
@@ -21615,7 +21635,7 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
       ctx.rotate(face * (tilt || 0));
       ctx.scale(face > 0 ? -1 : 1, squash || 1);
       /* borda direita ancorada: o corpo fica no lugar e o golpe estende p/ frente */
-      ctx.drawImage(q.cv, -dw + f.ancoraDir * (fator || 1), -dh, dw, dh);
+      ctx.drawImage(q.cv, -q.corpoDir * esc + f.ancoraDir * (fator || 1), -dh + q.peBaixo * esc, dw, dh);
       ctx.restore();
     }
 
@@ -21668,7 +21688,7 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
       else if (a < 0.2) e.golpe = false;
 
       var x = Math.round(screenX);
-      var bob = reduz ? 0 : (movendo ? -Math.abs(Math.cos(t * 9)) * 2 : Math.sin(t * 2.5) * 0.9);
+      var bob = reduz ? 0 : (movendo ? 0 : Math.sin(t * 2.5) * 0.7);
       var dx = 0;
       var desdeDano = t - e.danoT;
       if (!reduz && desdeDano < 0.28) {
@@ -21760,11 +21780,11 @@ console.log("guia v2: ligado")}catch(e){console.log("guia v2 erro: "+e.message)}
       var divs = document.querySelectorAll("div");
       for (var i = 0; i < divs.length; i++) {
         if (divs[i].textContent.indexOf("filtros v2") === 0 &&
-            divs[i].textContent.indexOf("mobs v1") < 0) {
+            divs[i].textContent.indexOf("mobs v2") < 0) {
           if (divs[i].textContent.indexOf(" · teste v1") >= 0) {
-            divs[i].textContent = divs[i].textContent.replace(" · teste v1", " · mobs v1 · teste v1");
+            divs[i].textContent = divs[i].textContent.replace(" · teste v1", " · mobs v2 · teste v1");
           } else {
-            divs[i].textContent += " · mobs v1";
+            divs[i].textContent += " · mobs v2";
           }
           break;
         }
